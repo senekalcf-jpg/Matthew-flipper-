@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Flappy Matthew</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #0b1020;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    canvas {
+      display: block;
+      margin: 0 auto;
+      background: linear-gradient(#4ec0ca, #ffffff);
+      border: 2px solid #222;
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+    }
+  </style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<script>
+  // --- CONFIG ---
+  const GAME_WIDTH = 480;
+  const GAME_HEIGHT = 720;
+
+  const GRAVITY = 0.35;
+  const JUMP_FORCE = -7;
+  const PIPE_SPEED = 2.7;
+  const PIPE_WIDTH = 80;
+  const PIPE_GAP = 180;
+  const PIPE_INTERVAL = 1500; // ms
+  const MATTHEW_RADIUS = 20;
+
+  // --- SETUP CANVAS ---
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  canvas.width = GAME_WIDTH;
+  canvas.height = GAME_HEIGHT;
+
+  // --- GAME STATE ---
+  const STATE = {
+    START: "start",
+    PLAYING: "playing",
+    GAME_OVER: "gameover"
+  };
+
+  let gameState = STATE.START;
+
+  let matthew = {
+    x: GAME_WIDTH * 0.25,
+    y: GAME_HEIGHT * 0.5,
+    vy: 0
+  };
+
+  let pipes = [];
+  let lastPipeTime = 0;
+  let score = 0;
+  let bestScore = 0;
+  let lastTime = 0;
+
+  // --- UTILS ---
+  function resetGame() {
+    matthew.x = GAME_WIDTH * 0.25;
+    matthew.y = GAME_HEIGHT * 0.5;
+    matthew.vy = 0;
+
+    pipes = [];
+    score = 0;
+    lastPipeTime = 0;
+    lastTime = 0;
+
+    gameState = STATE.START;
+  }
+
+  function flap() {
+    if (gameState === STATE.START) {
+      gameState = STATE.PLAYING;
+      matthew.vy = JUMP_FORCE;
+      return;
+    }
+
+    if (gameState === STATE.PLAYING) {
+      matthew.vy = JUMP_FORCE;
+      return;
+    }
+
+    if (gameState === STATE.GAME_OVER) {
+      resetGame();
+    }
+  }
+
+  function spawnPipe() {
+    const minTopHeight = 60;
+    const maxTopHeight = GAME_HEIGHT - PIPE_GAP - 180; // leave floor space
+
+    const topHeight = Math.random() * (maxTopHeight - minTopHeight) + minTopHeight;
+
+    pipes.push({
+      x: GAME_WIDTH + PIPE_WIDTH,
+      topHeight: topHeight,
+      passed: false
+    });
+  }
+
+  function rectCircleColliding(circle, rect) {
+    // circle: {x, y, r}
+    // rect: {x, y, w, h}
+    const distX = Math.abs(circle.x - (rect.x + rect.w / 2));
+    const distY = Math.abs(circle.y - (rect.y + rect.h / 2));
+
+    if (distX > (rect.w / 2 + circle.r)) return false;
+    if (distY > (rect.h / 2 + circle.r)) return false;
+
+    if (distX <= (rect.w / 2)) return true;
+    if (distY <= (rect.h / 2)) return true;
+
+    const dx = distX - rect.w / 2;
+    const dy = distY - rect.h / 2;
+    return (dx * dx + dy * dy <= (circle.r * circle.r));
+  }
+
+  // --- INPUT ---
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space" || e.code === "ArrowUp") {
+      e.preventDefault();
+      flap();
+    }
+  });
+
+  window.addEventListener("mousedown", flap);
+  window.addEventListener("touchstart", (e) => {
+    e.preventDefault();
+    flap();
+  }, { passive: false });
+
+  // --- UPDATE ---
+  function update(deltaTime) {
+    if (gameState === STATE.START) {
+      // idle bob
+      matthew.vy += GRAVITY * 0.3;
+      matthew.y += matthew.vy * 0.3;
+      if (matthew.y > GAME_HEIGHT * 0.5 + 10) matthew.vy = -2;
+      if (matthew.y < GAME_HEIGHT * 0.5 - 10) matthew.vy = 2;
+      return;
+    }
+
+    if (gameState !== STATE.PLAYING) return;
+
+    // Gravity
+    matthew.vy += GRAVITY;
+    matthew.y += matthew.vy;
+
+    // Floor / ceiling collision
+    if (matthew.y + MATTHEW_RADIUS > GAME_HEIGHT - 60 || matthew.y - MATTHEW_RADIUS < 0) {
+      gameOver();
+    }
+
+    // Pipes
+    lastPipeTime += deltaTime;
+    if (lastPipeTime > PIPE_INTERVAL) {
+      spawnPipe();
+      lastPipeTime = 0;
+    }
+
+    for (let pipe of pipes) {
+      pipe.x -= PIPE_SPEED;
+
+      const topRect = {
+        x: pipe.x,
+        y: 0,
+        w: PIPE_WIDTH,
+        h: pipe.topHeight
+      };
+
+      const bottomRect = {
+        x: pipe.x,
+        y: pipe.topHeight + PIPE_GAP,
+        w: PIPE_WIDTH,
+        h: GAME_HEIGHT - (pipe.topHeight + PIPE_GAP)
+      };
+
+      const circle = { x: matthew.x, y: matthew.y, r: MATTHEW_RADIUS };
+
+      if (rectCircleColliding(circle, topRect) || rectCircleColliding(circle, bottomRect)) {
+        gameOver();
+      }
+
+      if (!pipe.passed && pipe.x + PIPE_WIDTH < matthew.x) {
+        pipe.passed = true;
+        score++;
+        if (score > bestScore) bestScore = score;
+      }
+    }
+
+    // Remove off-screen pipes
+    pipes = pipes.filter(pipe => pipe.x + PIPE_WIDTH > 0);
+  }
+
+  function gameOver() {
+    gameState = STATE.GAME_OVER;
+  }
+
+  // --- DRAW ---
+  function drawBackground() {
+    // Sky gradient
+    const sky = ctx.createLinearGradient(0, 0, 0, GAME_HEIGHT);
+    sky.addColorStop(0, "#4ec0ca");
+    sky.addColorStop(0.7, "#ffffff");
+    sky.addColorStop(1, "#e0f7ff");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+    // Ground
+    ctx.fillStyle = "#d2b48c";
+    ctx.fillRect(0, GAME_HEIGHT - 60, GAME_WIDTH, 60);
+
+    // Grass on ground
+    ctx.fillStyle = "#3ca341";
+    ctx.fillRect(0, GAME_HEIGHT - 70, GAME_WIDTH, 12);
+  }
+
+  function drawPipes() {
+    for (let pipe of pipes) {
+      // Pipe body
+      ctx.fillStyle = "#4caf50";
+      ctx.strokeStyle = "#2f6f33";
+      ctx.lineWidth = 3;
+
+      // Top pipe
+      ctx.beginPath();
+      ctx.rect(pipe.x, 0, PIPE_WIDTH, pipe.topHeight);
+      ctx.fill();
+      ctx.stroke();
+
+      // Bottom pipe
+      ctx.beginPath();
+      ctx.rect(pipe.x, pipe.topHeight + PIPE_GAP, PIPE_WIDTH,
+        GAME_HEIGHT - (pipe.topHeight + PIPE_GAP));
+      ctx.fill();
+      ctx.stroke();
+
+      // Lip accents
+      const lipHeight = 16;
+      ctx.fillStyle = "#5ecf60";
+      // top lip
+      ctx.fillRect(pipe.x - 4, pipe.topHeight - lipHeight, PIPE_WIDTH + 8, lipHeight);
+      // bottom lip
+      ctx.fillRect(pipe.x - 4, pipe.topHeight + PIPE_GAP, PIPE_WIDTH + 8, lipHeight);
+    }
+  }
+
+  function drawMatthew() {
+    // Shadow
+    ctx.globalAlpha = 0.25;
+    ctx.beginPath();
+    ctx.ellipse(matthew.x, GAME_HEIGHT - 50, MATTHEW_RADIUS, MATTHEW_RADIUS * 0.4, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "#444";
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Body
+    ctx.beginPath();
+    ctx.arc(matthew.x, matthew.y, MATTHEW_RADIUS, 0, Math.PI * 2);
+    const bodyGrad = ctx.createRadialGradient(
+      matthew.x - 5, matthew.y - 5, 5,
+      matthew.x, matthew.y, MATTHEW_RADIUS
+    );
+    bodyGrad.addColorStop(0, "#ffd54f");
+    bodyGrad.addColorStop(1, "#ff9800");
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#e65100";
+    ctx.stroke();
+
+    // Eyes
+    const eyeOffsetX = 7;
+    const eyeOffsetY = -4;
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(matthew.x + eyeOffsetX, matthew.y + eyeOffsetY, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#000";
+    ctx.beginPath();
+    ctx.arc(matthew.x + eyeOffsetX + 1, matthew.y + eyeOffsetY, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Little wing
+    ctx.beginPath();
+    ctx.ellipse(matthew.x - 10, matthew.y + 2, 10, 6, -0.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffb74d";
+    ctx.fill();
+
+    // Beak
+    ctx.beginPath();
+    ctx.moveTo(matthew.x + 16, matthew.y + 1);
+    ctx.lineTo(matthew.x + 26, matthew.y + 5);
+    ctx.lineTo(matthew.x + 16, matthew.y + 9);
+    ctx.closePath();
+    ctx.fillStyle = "#f57c00";
+    ctx.fill();
+
+    // Name "Matthew" above character
+    ctx.font = "16px system-ui";
+    ctx.fillStyle = "rgba(0,0,0,0.4)";
+    ctx.textAlign = "center";
+    ctx.fillText("Matthew", matthew.x, matthew.y - MATTHEW_RADIUS - 14);
+  }
+
+  function drawUI() {
+    // Score
+    ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+    ctx.font = "32px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText(score.toString(), GAME_WIDTH / 2, 60);
+
+    // Best score
+    ctx.font = "14px system-ui";
+    ctx.fillText(`Best: ${bestScore}`, GAME_WIDTH / 2, 84);
+
+    if (gameState === STATE.START) {
+      drawCenteredPanel("Flappy Matthew", [
+        "Click / tap or press SPACE",
+        "to help Matthew fly!",
+        "",
+        "Avoid the pipes and score points."
+      ]);
+    } else if (gameState === STATE.GAME_OVER) {
+      drawCenteredPanel("Game Over", [
+        `Score: ${score}`,
+        `Best: ${bestScore}`,
+        "",
+        "Click / tap or press SPACE",
+        "to play again."
+      ]);
+    }
+  }
+
+  function drawCenteredPanel(title, lines) {
+    const panelWidth = 320;
+    const panelHeight = 200;
+    const x = (GAME_WIDTH - panelWidth) / 2;
+    const y = (GAME_HEIGHT - panelHeight) / 2;
+
+    // Panel background
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = "#222";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, panelWidth, panelHeight, 16);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Title
+    ctx.font = "24px system-ui";
+    ctx.fillStyle = "#222";
+    ctx.textAlign = "center";
+    ctx.fillText(title, GAME_WIDTH / 2, y + 40);
+
+    // Lines
+    ctx.font = "16px system-ui";
+    let offsetY = y + 75;
+    for (let line of lines) {
+      ctx.fillText(line, GAME_WIDTH / 2, offsetY);
+      offsetY += 22;
+    }
+  }
+
+  // Polyfill for roundRect if needed
+  if (!CanvasRenderingContext2D.prototype.roundRect) {
+    CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+      if (typeof r === "number") {
+        r = { tl: r, tr: r, br: r, bl: r };
+      } else {
+        r = Object.assign({ tl: 0, tr: 0, br: 0, bl: 0 }, r);
+      }
+      this.beginPath();
+      this.moveTo(x + r.tl, y);
+      this.lineTo(x + w - r.tr, y);
+      this.quadraticCurveTo(x + w, y, x + w, y + r.tr);
+      this.lineTo(x + w, y + h - r.br);
+      this.quadraticCurveTo(x + w, y + h, x + w - r.br, y + h);
+      this.lineTo(x + r.bl, y + h);
+      this.quadraticCurveTo(x, y + h, x, y + h - r.bl);
+      this.lineTo(x, y + r.tl);
+      this.quadraticCurveTo(x, y, x + r.tl, y);
+      this.closePath();
+      return this;
+    };
+  }
+
+  // --- MAIN LOOP ---
+  function loop(timestamp) {
+    if (!lastTime) lastTime = timestamp;
+    const deltaTime = timestamp - lastTime;
+    lastTime = timestamp;
+
+    update(deltaTime);
+
+    drawBackground();
+    drawPipes();
+    drawMatthew();
+    drawUI();
+
+    requestAnimationFrame(loop);
+  }
+
+  resetGame();
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>
